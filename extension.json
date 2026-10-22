@@ -169,7 +169,8 @@
 			"id": 7000,
 			"constant": "NS_ITEM",
 			"name": "Item",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7001,
@@ -181,7 +182,8 @@
 			"id": 7010,
 			"constant": "NS_MATERIAL",
 			"name": "Material",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7011,
@@ -193,7 +195,8 @@
 			"id": 7020,
 			"constant": "NS_DEVICE",
 			"name": "Device",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7021,
@@ -217,7 +220,8 @@
 			"id": 7030,
 			"constant": "NS_LOCATION",
 			"name": "Location",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7031,
@@ -229,7 +233,8 @@
 			"id": 7040,
 			"constant": "NS_FILETYPE",
 			"name": "FileType",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7041,
@@ -253,7 +258,8 @@
 			"id": 7050,
 			"constant": "NS_OU",
 			"name": "OU",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7051,
@@ -265,7 +271,8 @@
 			"id": 7060,
 			"constant": "NS_OSL_PROJECT",
 			"name": "Project",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7061,
@@ -277,7 +284,8 @@
 			"id": 7070,
 			"constant": "NS_PERSON",
 			"name": "Person",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7071,
@@ -301,7 +309,8 @@
 			"id": 7100,
 			"constant": "NS_LABNOTE",
 			"name": "LabNote",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7101,
@@ -374,7 +383,8 @@
 			"id": 7300,
 			"constant": "NS_FIELD",
 			"name": "Field",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7301,
@@ -386,7 +396,8 @@
 			"id": 7310,
 			"constant": "NS_TERM",
 			"name": "Term",
-			"subpages": true
+			"subpages": true,
+			"content": true
 		},
 		{
 			"id": 7311,
@@ -425,24 +436,6 @@
 		"wgOslAbortOnSchemaGenerationError": {
 			"value": false,
 			"description": "Abort saving when the schema of a category cannot be regenerated, e.g. because a meta category or its schema_template could not be fetched. Default false: the user is warned and the save proceeds, matching how data that does not validate against the schema is handled."
-		},
-		"wgContentNamespaces": {
-			"value": [
-				2,
-				14,
-				7000,
-				7010,
-				7020,
-				7030,
-				7040,
-				7050,
-				7060,
-				7070,
-				7100,
-				7300,
-				7310
-			],
-			"merge_strategy": "array_merge"
 		},
 		"smwgNamespacesWithSemanticLinks": {
 			"value": {
