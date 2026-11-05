@@ -650,6 +650,33 @@ mw.loader.using(['ext.visualEditor.mediawiki']).then(function () {
 
 function VeExtensions_create() {
 
+	/**
+	 * Give every template parameter a string wikitext value.
+	 *
+	 * ve.dm.MWTransclusionNode.static.escapeParameter() reads .length on the
+	 * value, so a parameter of the shape { wt: undefined } throws inside the
+	 * ve.ce node constructor. The dm node is then in the document while no ce
+	 * node and no DOM element ever exist, which looks like a template that was
+	 * inserted but stays invisible until the page is saved and reloaded.
+	 *
+	 * mwjson.editor strips empty properties before it calls onsubmit, so a
+	 * field the author left blank reaches the dialog callbacks as undefined.
+	 * Empty string keeps the serialised wikitext identical to a parameter that
+	 * was submitted blank.
+	 */
+	function normalize_template_params(template) {
+		if (!template || !template.params) return template;
+		for (var name in template.params) {
+			if (!Object.prototype.hasOwnProperty.call(template.params, name)) continue;
+			var param = template.params[name];
+			if (!param || typeof param !== 'object') param = {};
+			if (param.wt === undefined || param.wt === null) param.wt = '';
+			else if (typeof param.wt !== 'string') param.wt = String(param.wt);
+			template.params[name] = param;
+		}
+		return template;
+	}
+
 	function get_uuid() {
 		return ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c =>
 			(c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)
@@ -689,6 +716,7 @@ function VeExtensions_create() {
 						//console.log(existing_template);
 						template_tool.custom_dialog(surface, existing_template).done(function (template) {
 							if (template !== null) {
+								normalize_template_params(template);
 								//console.log("edited", template);
 								args[1].onTearDownCallback();
 								var surfaceModel = surface.getModel();
@@ -752,6 +780,7 @@ function VeExtensions_create() {
 
 						template_tool.custom_dialog(surface, template_to_edit).done(function (template) {
 							if (template !== null) {
+								normalize_template_params(template);
 								if (isSourceMode) {
 									// Source mode (wikitext editor): build wikitext and insert as plain string.
 									// Inserting a structured transclusion node into a wikitext surface produces garbage.
