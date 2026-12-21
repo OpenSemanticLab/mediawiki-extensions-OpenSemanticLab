@@ -372,51 +372,42 @@ osl.util = class {
 		return mwjson.util.getRelativePageUrl(title, {"action": "raw", "slot": "jsonschema"}, pretty);
 	}
 
-    // Schemas written before the generated content moved into $defs carry generated
-    // members such as uuid or properties.type.default at root level, and a copy inherits
-    // them. Regeneration rebuilds only $defs.generated, so those root copies survive
-    // still naming the source category, and then shadow the freshly generated ones,
-    // because a member declared at root takes precedence over the same member pulled in
-    // through allOf/$ref. Instances of a copied category were therefore typed as the
-    // source category, and since 'type' is hidden in the form the wrong value was neither
-    // visible nor correctable.
+    // The root holds the hand-written schema and wins over $defs.generated, also where
+    // it covers a generated member only partially, e.g. the title or the range of one
+    // property. Root members are therefore never removed because the generated section
+    // defines them too.
     //
-    // Remove every root member the generated section now defines, recursing so manual
-    // siblings on the same object survive (properties.type loses the generated 'default'
-    // but keeps 'items', 'minItems' and 'options'). Members we deliberately promote to
-    // root are skipped, and nothing happens when there is no generated section, so a
-    // failed generation can never strip a schema bare.
-    // Returns true when something was actually removed, so the caller can avoid
-    // marking the slot dirty for a schema that was already clean.
-    static stripRootMembersSupersededByGenerated(root_schema, generated_schema) {
-        // written to root on purpose by the generation below, or required there by spec
-        const promoted_to_root = ['title', 'title*', 'description', 'description*', '@context', '$defs', 'allOf', '$ref', '$comment'];
+    // Two exceptions, both left at root by schemas from before the generated content
+    // moved into $defs and inherited by a copied category:
+    // - the page identity, uuid and the default of properties.type, which typed the
+    //   instances of a copy as the source category. Both derive from the page itself:
+    //   a root value that differs from the generated one is always wrong, an equal one
+    //   changes nothing. Each is removed only when the generated section defines it.
+    // - root allOf refs that the generated section repeats. allOf is a conjunction, so
+    //   the root copy adds nothing, but it keeps a parent after it was removed from
+    //   subclass_of.
+    // Returns true when something was removed, so the caller can avoid marking the
+    // slot dirty for a schema that was already clean.
+    static stripRootIdentityMembers(root_schema, generated_schema) {
         let removed = false;
-        const strip = (target, generated, is_root) => {
-            if (!mwjson.util.isObject(target) || !mwjson.util.isObject(generated)) return;
-            for (const key of Object.keys(generated)) {
-                if (is_root && promoted_to_root.includes(key)) continue;
-                if (!Object.hasOwn(target, key)) continue;
-                if (mwjson.util.isObject(generated[key]) && mwjson.util.isObject(target[key])) {
-                    strip(target[key], generated[key], false);
-                    // the container only existed to hold generated members, so drop it too
-                    if (Object.keys(target[key]).length === 0) { delete target[key]; removed = true; }
-                } else {
-                    delete target[key];
-                    removed = true;
-                }
-            }
-        };
-        strip(root_schema, generated_schema, true);
-
-        // The generated section repeats the parent refs in its own allOf, so root listed
-        // them twice: once directly and once again through #/$defs/generated. Drop the
-        // duplicates at root and keep the pointer to the generated section.
-        const generated_allof = mwjson.util.isArray(generated_schema.allOf) ? generated_schema.allOf : [];
-        if (mwjson.util.isArray(root_schema.allOf) && generated_allof.length) {
-            const generated_refs = generated_allof
-                .map(item => (item && item.$ref) ? item.$ref : null)
-                .filter(ref => ref !== null);
+        if (Object.hasOwn(root_schema, 'uuid') && Object.hasOwn(generated_schema, 'uuid')) {
+            delete root_schema.uuid;
+            removed = true;
+        }
+        const root_type = root_schema.properties && root_schema.properties.type;
+        const generated_type = generated_schema.properties && generated_schema.properties.type;
+        if (mwjson.util.isObject(root_type) && Object.hasOwn(root_type, 'default')
+            && mwjson.util.isObject(generated_type) && Object.hasOwn(generated_type, 'default')) {
+            delete root_type.default;
+            removed = true;
+            // the containers only existed to hold the default, so drop them too
+            if (Object.keys(root_type).length === 0) delete root_schema.properties.type;
+            if (Object.keys(root_schema.properties).length === 0) delete root_schema.properties;
+        }
+        const generated_refs = (mwjson.util.isArray(generated_schema.allOf) ? generated_schema.allOf : [])
+            .map(item => (item && item.$ref) ? item.$ref : null)
+            .filter(ref => ref !== null);
+        if (mwjson.util.isArray(root_schema.allOf) && generated_refs.length) {
             const before = root_schema.allOf.length;
             root_schema.allOf = root_schema.allOf.filter(
                 item => !( item && item.$ref && generated_refs.includes(item.$ref) )
@@ -682,8 +673,7 @@ osl.util = class {
                     }
                 }
 
-                // $defs.generated is the single source of truth for generated members.
-                // Retire any copy of them left at root, so a schema copied from another
+                // Retire a page identity left at root, so a schema copied from another
                 // category stops naming its source. Only runs when a generated section
                 // was actually produced.
                 if (mode === 'definitions_section'
@@ -693,7 +683,7 @@ osl.util = class {
                     // only mark the slot dirty when something was actually retired: the
                     // flag is never cleared here, so a save requested by the generation
                     // above still stands
-                    const stripped = osl.util.stripRootMembersSupersededByGenerated(
+                    const stripped = osl.util.stripRootIdentityMembers(
                         page.slots['jsonschema'],
                         page.slots['jsonschema'][def_key][gen_def_key]
                     );
