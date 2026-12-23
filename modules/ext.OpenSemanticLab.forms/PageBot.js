@@ -426,34 +426,32 @@ osl.util = class {
         return removed;
     }
 
-    // JSON-LD requires @context at root, so unlike the rest of the generated schema it
-    // cannot live in $defs.generated and be dropped together with it. By convention the
-    // generated property mappings are the first object entry of the @context array; the
-    // string entries before it are parent schema references, and multi-inheritance yields
-    // several of them. Remove that entry before regenerating, because the merge below
-    // unions and never removes: mappings of renamed properties, or of properties
-    // inherited from a copied category, would otherwise linger forever and accumulate
-    // with every further copy.
-    // had_generated_section: whether $defs.generated existed before this save. Without it
-    // the schema was never generated, so its first object block is hand written and must
-    // not be cleared: reserve a new slot in front of it instead.
-    static resetGeneratedJsonLdContext(schema, had_generated_section) {
-        if (!schema) return;
-        const context = schema['@context'];
-        // a bare string is a parent reference only, a bare object cannot be told apart
-        // from a hand written context, so only the array form carries a generated block
-        if (!mwjson.util.isArray(context)) return;
-        const index = context.findIndex(entry => mwjson.util.isObject(entry));
-        if (!had_generated_section) {
-            // hand written schema: insert an empty generated block ahead of the manual one
-            context.splice(index === -1 ? context.length : index, 0, {});
-            return;
+    // JSON-LD requires @context at root, so the generated and the manual entries share
+    // one array. Contract: the generated entries come first, the parent and
+    // characteristic schema references followed by the generated object, which is the
+    // first object of the array. Every entry after it is manual. A later term
+    // definition replaces an earlier one, so the manual entries override the generated
+    // ones, like every other root member overrides $defs.generated.
+    // The generated prefix, up to and including the first object, is rebuilt from the
+    // contexts the templates produced. Without a generated section (had_generated_section
+    // false) the schema was never generated in this layout: its first object is manual
+    // and is kept, only the leading references are replaced. A string or object
+    // @context counts as an array with one entry.
+    static applyGeneratedJsonLdContext(schema, generated_contexts, had_generated_section) {
+        const existing = schema['@context'];
+        const entries = mwjson.util.isArray(existing) ? existing : (existing ? [existing] : []);
+        const first_object = entries.findIndex(entry => mwjson.util.isObject(entry));
+        let manual = [];
+        if (first_object !== -1) manual = entries.slice(had_generated_section ? first_object + 1 : first_object);
+        const references = [];
+        let generated_object = {};
+        for (const context of generated_contexts) {
+            for (const entry of (mwjson.util.isArray(context) ? context : [context])) {
+                if (mwjson.util.isObject(entry)) generated_object = mwjson.util.mergeDeep(generated_object, entry);
+                else if (entry && !references.includes(entry)) references.push(entry);
+            }
         }
-        // Empty it in place rather than removing it: the slot has to stay reserved, or
-        // the regenerated mappings would be merged into whatever object block follows,
-        // which is a manual one.
-        if (index !== -1) context[index] = {};
-        else context.push({});
+        schema['@context'] = [...references, generated_object, ...manual];
     }
 
     static postProcessPage(page, categories = []) {
@@ -533,14 +531,13 @@ osl.util = class {
                 const gen_def_pointer = "#/" + def_key + "/" + gen_def_key;
                 const generate_root_ref = false; // if true, generate $ref: "#/def...", else allOf: [{$ref: "#/def...""}]. Root refs are not supported by json_ref_parser < 0.10 and data-model-codegen
 
+                // whether the schema was generated in the definitions_section layout before,
+                // decides which @context entries are manual, see applyGeneratedJsonLdContext
+                const had_generated_section = !!( page.slots['jsonschema'] && page.slots['jsonschema'][def_key] && page.slots['jsonschema'][def_key][gen_def_key] );
+                // the @context of every template, applied after the loop
+                const generated_contexts = [];
                 // reset generated content
                 if (categories.length) { // (meta)categories only specified in normal edit mode but not in slot edit mode to allow manual changes
-                    // drop the generated @context block too, it is rebuilt from the
-                    // templates below just like the generated schema itself
-                    osl.util.resetGeneratedJsonLdContext(
-                        page.slots['jsonschema'],
-                        !!( page.slots['jsonschema'] && page.slots['jsonschema'][def_key] && page.slots['jsonschema'][def_key][gen_def_key] )
-                    );
                     if (page.slots['jsonschema'] && page.slots['jsonschema'][def_key] && page.slots['jsonschema'][def_key][gen_def_key]) {
                         // Delete generated schema
                         delete page.slots['jsonschema'][def_key][gen_def_key];
@@ -602,50 +599,8 @@ osl.util = class {
                                     // note: using $def with $ leads to recursion error in 
                                     // note: requires addition schema properties are allowed on the same level as $ref. allOf: $ref would imply a superclass
                                     if (generated_schema['@context']) {
-                                        let generated_context = mwjson.util.deepCopy(generated_schema['@context']);
+                                        generated_contexts.push(mwjson.util.deepCopy(generated_schema['@context']));
                                         delete generated_schema['@context'];
-                                        let existing_context = page.slots['jsonschema']['@context'];
-                                        if (existing_context) {
-                                            // case A: "" + "" => ["", ""]
-                                            // case B: "" + {} => ["", {}]
-                                            // case C: "" + [] => ["", ]
-                                            // case D: [] + {} => [, {}]
-                                            // case E: {} + {} => {}
-                                            // case F: [] + [] => []
-                                            
-                                            if (mwjson.util.isArray(existing_context) && !mwjson.util.isArray(generated_context)) generated_context = [generated_context]; // case C + D
-                                            else if (!mwjson.util.isArray(existing_context) && mwjson.util.isArray(generated_context)) existing_context = [existing_context]; // case C + D
-                                            else if (!mwjson.util.isArray(existing_context) && !mwjson.util.isArray(generated_context)) { 
-                                                if (mwjson.util.isString(existing_context) || mwjson.util.isString(existing_context)) { // case A + B
-                                                    generated_context = [generated_context];
-                                                    existing_context = [existing_context];
-                                                }
-                                            }
-                                            // case E + F: nothing to do
-                                        }
-                                        // Merge into the reserved first object block only.
-                                        // mergeJsonLdContextObjectList() collapses every
-                                        // object entry into one, which fused the generated
-                                        // mappings with a manual block placed after them;
-                                        // the next reset would then delete the manual
-                                        // entries along with the generated ones.
-                                        let context_list = mwjson.util.isArray(existing_context)
-                                            ? existing_context
-                                            : (existing_context ? [existing_context] : []);
-                                        // flatten what the template produced down to its mappings
-                                        let generated_entries = mwjson.util.isArray(generated_context) ? generated_context : [generated_context];
-                                        let generated_object = {};
-                                        for (const entry of generated_entries) {
-                                            if (mwjson.util.isObject(entry)) generated_object = mwjson.util.mergeDeep(generated_object, entry);
-                                            else if (entry && !context_list.includes(entry)) context_list.push(entry); // parent ref
-                                        }
-                                        let generated_index = context_list.findIndex(entry => mwjson.util.isObject(entry));
-                                        if (generated_index === -1) {
-                                            context_list.push(generated_object);
-                                        } else {
-                                            context_list[generated_index] = mwjson.util.mergeDeep(context_list[generated_index], generated_object);
-                                        }
-                                        page.slots['jsonschema']['@context'] = context_list;
                                     }
                                     if (!page.slots['jsonschema'][def_key]) page.slots['jsonschema'][def_key] = {};
                                     if (!page.slots['jsonschema'][def_key][gen_def_key]) page.slots['jsonschema'][def_key][gen_def_key] = {"$comment": "Autogenerated section - do not edit. Generated from"};
@@ -680,6 +635,10 @@ osl.util = class {
                             generation_errors.push(category_page.title + ": schema_template did not render valid JSON (" + error.message + ")");
                         }
                     }
+                }
+
+                if (mode === 'definitions_section' && generated_contexts.length && page.slots['jsonschema']) {
+                    osl.util.applyGeneratedJsonLdContext(page.slots['jsonschema'], generated_contexts, had_generated_section);
                 }
 
                 // $defs.generated is the single source of truth for generated members.
