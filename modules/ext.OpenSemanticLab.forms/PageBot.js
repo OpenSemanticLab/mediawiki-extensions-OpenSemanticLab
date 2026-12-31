@@ -437,12 +437,23 @@ osl.util = class {
     // false) the schema was never generated in this layout: its first object is manual
     // and is kept, only the leading references are replaced. A string or object
     // @context counts as an array with one entry.
+    // Only a wiki schema reference is a string the generation produces. Same test as
+    // _title_from_schema_ref in osw-python, so both sides classify the same strings.
+    static isWikiSchemaReference(ref) {
+        if (typeof ref !== 'string' || ref.startsWith('#')) return false;
+        const path = ref.split('?')[0];
+        return /\/Special:SlotResolver\/[^/]+\/.+\.slot_[a-z]+\.json$/.test(path)
+            || /\/wiki\/Category:[^/]+$/.test(path)
+            || /^Category:[^/]+$/.test(path);
+    }
+
+    // Any other string in the prefix, e.g. a hand-written "https://schema.org/", is
+    // manual and stays in its place; the new references take the place of the first
+    // old one. A reference that the manual part repeats is dropped there.
     static applyGeneratedJsonLdContext(schema, generated_contexts, had_generated_section) {
         const existing = schema['@context'];
         const entries = mwjson.util.isArray(existing) ? existing : (existing ? [existing] : []);
         const first_object = entries.findIndex(entry => mwjson.util.isObject(entry));
-        let manual = [];
-        if (first_object !== -1) manual = entries.slice(had_generated_section ? first_object + 1 : first_object);
         const references = [];
         let generated_object = {};
         for (const context of generated_contexts) {
@@ -451,7 +462,28 @@ osl.util = class {
                 else if (entry && !references.includes(entry)) references.push(entry);
             }
         }
-        schema['@context'] = [...references, generated_object, ...manual];
+        let prefix = entries, manual = [];
+        if (first_object !== -1 && had_generated_section) {
+            prefix = entries.slice(0, first_object);
+            manual = entries.slice(first_object + 1);
+            const dropped = Object.keys(entries[first_object]).filter(key => !Object.hasOwn(generated_object, key));
+            if (dropped.length) console.warn("@context mappings in the generated object that no template produces are replaced: " + dropped.join(", ") + ". A manual mapping belongs in an object after the first one.");
+        }
+        else if (first_object !== -1) {
+            prefix = entries.slice(0, first_object);
+            manual = entries.slice(first_object);
+        }
+        const rebuilt = [];
+        let placed = false;
+        for (const entry of prefix) {
+            if (osl.util.isWikiSchemaReference(entry)) {
+                if (!placed) { rebuilt.push(...references); placed = true; }
+            }
+            else rebuilt.push(entry);
+        }
+        if (!placed) rebuilt.push(...references);
+        manual = manual.filter(entry => !(typeof entry === 'string' && references.includes(entry)));
+        schema['@context'] = [...rebuilt, generated_object, ...manual];
     }
 
     static postProcessPage(page, categories = []) {
@@ -637,7 +669,10 @@ osl.util = class {
                     }
                 }
 
-                if (mode === 'definitions_section' && generated_contexts.length && page.slots['jsonschema']) {
+                // also without any template context, so stale mappings go. Not after a
+                // failed generation ("save anyway"): the references of a category that
+                // could not be loaded would be lost, so @context stays as it was.
+                if (mode === 'definitions_section' && categories.length && !generation_errors.length && page.slots['jsonschema']) {
                     osl.util.applyGeneratedJsonLdContext(page.slots['jsonschema'], generated_contexts, had_generated_section);
                 }
 
