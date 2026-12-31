@@ -409,11 +409,55 @@ osl.util = class {
             .filter(ref => ref !== null);
         if (mwjson.util.isArray(root_schema.allOf) && generated_refs.length) {
             const before = root_schema.allOf.length;
+            // only a bare {"$ref": ...}: an entry with further keys such as title
+            // or options carries hand-written content that would go with it
             root_schema.allOf = root_schema.allOf.filter(
-                item => !( item && item.$ref && generated_refs.includes(item.$ref) )
+                item => !( item && generated_refs.includes(item.$ref) && Object.keys(item).length === 1 )
             );
             if (root_schema.allOf.length !== before) removed = true;
         }
+        return removed;
+    }
+
+    // Before the definitions section layout the templates wrote their output to the
+    // root, so a schema still in that layout holds a copy of it next to the hand
+    // written schema. From the next save on that copy would override $defs.generated,
+    // and a template change would have no effect. On the one save that creates the
+    // generated section, remove the copy.
+    //
+    // Only a value the current templates still produce at the same path is removed, so
+    // a deliberate override is kept. Arrays are compared element by element, like the
+    // readers merge them: an entry the generated array also holds is removed, the rest
+    // stays. A value at a generated path that differs cannot be told from an override
+    // and is kept. Returns true when something was removed.
+    static stripRootMembersEqualToGenerated(root_schema, generated_schema) {
+        const promoted_to_root = ['title', 'title*', 'description', 'description*', '@context', '$defs', 'allOf', '$ref', '$comment'];
+        let removed = false;
+        const strip = (target, generated, is_root) => {
+            for (const key of Object.keys(generated)) {
+                if (is_root && promoted_to_root.includes(key)) continue;
+                if (!Object.hasOwn(target, key)) continue;
+                const value = target[key], generated_value = generated[key];
+                if (mwjson.util.isObject(value) && mwjson.util.isObject(generated_value)) {
+                    strip(value, generated_value, false);
+                    // the container only held generated members, so drop it too
+                    if (Object.keys(value).length === 0) { delete target[key]; removed = true; }
+                } else if (mwjson.util.isArray(value) && mwjson.util.isArray(generated_value)) {
+                    const kept = value.filter(
+                        entry => !generated_value.some(g => mwjson.util.deepEqual(g, entry))
+                    );
+                    if (kept.length !== value.length) {
+                        removed = true;
+                        if (kept.length) target[key] = kept;
+                        else delete target[key];
+                    }
+                } else if (mwjson.util.deepEqual(value, generated_value)) {
+                    delete target[key];
+                    removed = true;
+                }
+            }
+        };
+        strip(root_schema, generated_schema, true);
         return removed;
     }
 
@@ -524,14 +568,15 @@ osl.util = class {
                 const gen_def_pointer = "#/" + def_key + "/" + gen_def_key;
                 const generate_root_ref = false; // if true, generate $ref: "#/def...", else allOf: [{$ref: "#/def...""}]. Root refs are not supported by json_ref_parser < 0.10 and data-model-codegen
 
+                // whether the schema was generated in the definitions_section layout
+                // before, read before the section is deleted below
+                const had_generated_section = !!( page.slots['jsonschema'] && page.slots['jsonschema'][def_key] && page.slots['jsonschema'][def_key][gen_def_key] );
+
                 // reset generated content
                 if (categories.length) { // (meta)categories only specified in normal edit mode but not in slot edit mode to allow manual changes
                     // drop the generated @context block too, it is rebuilt from the
                     // templates below just like the generated schema itself
-                    osl.util.resetGeneratedJsonLdContext(
-                        page.slots['jsonschema'],
-                        !!( page.slots['jsonschema'] && page.slots['jsonschema'][def_key] && page.slots['jsonschema'][def_key][gen_def_key] )
-                    );
+                    osl.util.resetGeneratedJsonLdContext(page.slots['jsonschema'], had_generated_section);
                     if (page.slots['jsonschema'] && page.slots['jsonschema'][def_key] && page.slots['jsonschema'][def_key][gen_def_key]) {
                         // Delete generated schema
                         delete page.slots['jsonschema'][def_key][gen_def_key];
@@ -683,10 +728,18 @@ osl.util = class {
                     // only mark the slot dirty when something was actually retired: the
                     // flag is never cleared here, so a save requested by the generation
                     // above still stands
-                    const stripped = osl.util.stripRootIdentityMembers(
+                    let stripped = osl.util.stripRootIdentityMembers(
                         page.slots['jsonschema'],
                         page.slots['jsonschema'][def_key][gen_def_key]
                     );
+                    if (!had_generated_section) {
+                        // the save that moves the schema into the definitions section
+                        // layout: the root still holds a copy of the template output
+                        stripped = osl.util.stripRootMembersEqualToGenerated(
+                            page.slots['jsonschema'],
+                            page.slots['jsonschema'][def_key][gen_def_key]
+                        ) || stripped;
+                    }
                     if (stripped) page.slots_changed['jsonschema'] = true;
                 }
 
