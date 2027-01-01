@@ -437,19 +437,18 @@ osl.util = class {
     // false) the schema was never generated in this layout: its first object is manual
     // and is kept, only the leading references are replaced. A string or object
     // @context counts as an array with one entry.
-    // Only a wiki schema reference is a string the generation produces. Same test as
-    // _title_from_schema_ref in osw-python, so both sides classify the same strings.
-    static isWikiSchemaReference(ref) {
-        if (typeof ref !== 'string' || ref.startsWith('#')) return false;
-        const path = ref.split('?')[0];
-        return /\/Special:SlotResolver\/[^/]+\/.+\.slot_[a-z]+\.json$/.test(path)
-            || /\/wiki\/Category:[^/]+$/.test(path)
-            || /^Category:[^/]+$/.test(path);
+    // Whether an @context entry has the form a schema template writes:
+    // /wiki/<title>?action=raw&slot=jsonschema, also for a broken title, e.g. the single
+    // characters osw-python rendered from a string subclass_of. Any other string,
+    // including a reference with a fragment, is hand written. Same test as
+    // is_generated_schema_reference in osw-python.
+    static isGeneratedSchemaReference(entry) {
+        return typeof entry === 'string' && /^\/wiki\/[^?#]*\?action=raw&slot=jsonschema$/.test(entry);
     }
 
-    // Any other string in the prefix, e.g. a hand-written "https://schema.org/", is
-    // manual and stays in its place; the new references take the place of the first
-    // old one. A reference that the manual part repeats is dropped there.
+    // A string of the form the templates write counts as generated wherever it stands:
+    // it is removed and the new references take the place of the first old one. Any
+    // other string, e.g. a hand-written "https://schema.org/", stays in its place.
     static applyGeneratedJsonLdContext(schema, generated_contexts, had_generated_section) {
         const existing = schema['@context'];
         const entries = mwjson.util.isArray(existing) ? existing : (existing ? [existing] : []);
@@ -476,13 +475,13 @@ osl.util = class {
         const rebuilt = [];
         let placed = false;
         for (const entry of prefix) {
-            if (osl.util.isWikiSchemaReference(entry)) {
+            if (osl.util.isGeneratedSchemaReference(entry)) {
                 if (!placed) { rebuilt.push(...references); placed = true; }
             }
             else rebuilt.push(entry);
         }
         if (!placed) rebuilt.push(...references);
-        manual = manual.filter(entry => !(typeof entry === 'string' && references.includes(entry)));
+        manual = manual.filter(entry => !osl.util.isGeneratedSchemaReference(entry));
         schema['@context'] = [...rebuilt, generated_object, ...manual];
     }
 
